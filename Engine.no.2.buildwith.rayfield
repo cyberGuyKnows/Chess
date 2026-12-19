@@ -1,0 +1,569 @@
+local genv = (getgenv and getgenv()) or _G
+local function status(text, isErr)
+print("[ICWL] " .. text)
+pcall(function()
+local pg = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui", 5)
+local sg = pg:FindFirstChild("ICWL_Status")
+if not sg then
+sg = Instance.new("ScreenGui")
+sg.Name = "ICWL_Status"
+sg.ResetOnSpawn = false
+sg.DisplayOrder = 10000
+sg.IgnoreGuiInset = true
+sg.Parent = pg
+local f = Instance.new("Frame")
+f.Name = "F"
+f.AnchorPoint = Vector2.new(0.5, 0)
+f.Position = UDim2.new(0.5, 0, 0, 8)
+f.Size = UDim2.fromOffset(440, 0)
+f.AutomaticSize = Enum.AutomaticSize.Y
+f.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+f.BorderSizePixel = 0
+f.Parent = sg
+local c = Instance.new("UICorner")
+c.CornerRadius = UDim.new(0, 8)
+c.Parent = f
+local p = Instance.new("UIPadding")
+p.PaddingLeft = UDim.new(0, 10)
+p.PaddingRight = UDim.new(0, 10)
+p.PaddingTop = UDim.new(0, 8)
+p.PaddingBottom = UDim.new(0, 8)
+p.Parent = f
+local l = Instance.new("TextLabel")
+l.Name = "L"
+l.Size = UDim2.new(1, 0, 0, 0)
+l.AutomaticSize = Enum.AutomaticSize.Y
+l.BackgroundTransparency = 1
+l.TextWrapped = true
+l.TextXAlignment = Enum.TextXAlignment.Left
+l.TextYAlignment = Enum.TextYAlignment.Top
+l.Font = Enum.Font.Gotham
+l.TextSize = 12
+l.Text = ""
+l.Parent = f
+end
+local l = sg.F.L
+l.Text = text
+l.TextColor3 = isErr and Color3.fromRGB(255, 120, 120) or Color3.fromRGB(240, 240, 240)
+genv.ICWL_tok = (genv.ICWL_tok or 0) + 1
+local my = genv.ICWL_tok
+if not isErr then
+task.delay(7, function()
+if genv.ICWL_tok == my and sg.Parent then sg:Destroy() end
+end)
+end
+end)
+end
+local function build(E)
+local state, App, track, mount, randName = E.state, E.App, E.track, E.mount, E.randName
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local theme = {
+Background = Color3.fromRGB(25, 25, 25), Topbar = Color3.fromRGB(34, 34, 34),
+Element = Color3.fromRGB(35, 35, 35), ElementHover = Color3.fromRGB(45, 45, 45),
+Stroke = Color3.fromRGB(50, 50, 50), Text = Color3.fromRGB(240, 240, 240), SubText = Color3.fromRGB(150, 150, 150),
+TabOff = Color3.fromRGB(32, 32, 32), TabOn = Color3.fromRGB(210, 210, 210), TabTextOn = Color3.fromRGB(25, 25, 25),
+On = Color3.fromRGB(0, 146, 214), Off = Color3.fromRGB(100, 100, 100), Track = Color3.fromRGB(55, 55, 55),
+Good = Color3.fromRGB(46, 204, 113), Warn = Color3.fromRGB(240, 190, 70), Bad = Color3.fromRGB(235, 100, 100),
+White = Color3.fromRGB(255, 255, 255),
+}
+local COL = {
+arrow = theme.Good, alt = Color3.fromRGB(80, 160, 255), alt2 = Color3.fromRGB(176, 140, 255),
+from = Color3.fromRGB(255, 205, 70), bad = theme.Bad,
+}
+local function new(class, props, parent)
+local o = Instance.new(class)
+for k, v in pairs(props) do o[k] = v end
+if parent then o.Parent = parent end
+return o
+end
+local function round(o, r) return new("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
+local function outline(o, color, th, tr)
+return new("UIStroke", {
+Color = color, Thickness = th or 1, Transparency = tr or 0, ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+}, o)
+end
+local function tween(o, props, t)
+local ok = pcall(function()
+TweenService:Create(o, TweenInfo.new(t or 0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), props):Play()
+end)
+if not ok then
+for k, v in pairs(props) do pcall(function() o[k] = v end) end
+end
+end
+local function label(parent, props)
+local base = {
+BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = theme.Text,
+TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center, Text = "",
+}
+for k, v in pairs(props) do base[k] = v end
+return new("TextLabel", base, parent)
+end
+local function makeDraggable(handle, target, onTap)
+local dragging, startIn, startPos, moved = false, nil, nil, false
+track(handle.InputBegan:Connect(function(i)
+if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+dragging, moved = true, false
+startIn, startPos = i.Position, target.Position
+local c
+c = i.Changed:Connect(function()
+if i.UserInputState == Enum.UserInputState.End then
+dragging = false
+c:Disconnect()
+if not moved and onTap then onTap() end
+end
+end)
+end
+end))
+track(UserInputService.InputChanged:Connect(function(i)
+if dragging and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+local d = i.Position - startIn
+if d.Magnitude > 6 then moved = true end
+if moved then
+target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+end
+end
+end))
+end
+local UI = { el = {} }
+local W, H_FULL, H_TOP, H_TABS = 340, 272, 36, 34
+local screen = new("ScreenGui", {
+Name = randName(), ResetOnSpawn = false, DisplayOrder = 1001,
+ZIndexBehavior = Enum.ZIndexBehavior.Sibling, IgnoreGuiInset = true,
+}, nil)
+mount(screen)
+local win = new("Frame", {
+Name = "Window", Size = UDim2.fromOffset(W, H_FULL), Position = UDim2.new(0, 14, 0.5, -H_FULL // 2),
+BackgroundColor3 = theme.Background, BorderSizePixel = 0, ClipsDescendants = true,
+}, screen)
+round(win, 10)
+outline(win, theme.Stroke, 1, 0.1)
+local top = new("Frame", { Size = UDim2.new(1, 0, 0, H_TOP), BackgroundColor3 = theme.Topbar, BorderSizePixel = 0, Active = true }, win)
+new("Frame", { Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = theme.Stroke, BorderSizePixel = 0 }, top)
+label(top, {
+Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -90, 1, 0), Text = "ICWL Assistant",
+Font = Enum.Font.GothamBold, TextSize = 14,
+})
+local function topBtn(text, xOff)
+local b = new("TextButton", {
+Size = UDim2.fromOffset(26, 22), Position = UDim2.new(1, xOff, 0.5, -11), BackgroundColor3 = theme.Element,
+BorderSizePixel = 0, Text = text, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = theme.Text, AutoButtonColor = true,
+}, top)
+round(b, 6)
+return b
+end
+local btnClose = topBtn("X", -34)
+local btnMin = topBtn("-", -64)
+makeDraggable(top, win, nil)
+local tabBar = new("Frame", { Position = UDim2.fromOffset(0, H_TOP), Size = UDim2.new(1, 0, 0, H_TABS), BackgroundTransparency = 1 }, win)
+new("UIListLayout", {
+FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder,
+VerticalAlignment = Enum.VerticalAlignment.Center,
+}, tabBar)
+new("UIPadding", { PaddingLeft = UDim.new(0, 10) }, tabBar)
+local pages = new("Frame", {
+Position = UDim2.fromOffset(0, H_TOP + H_TABS), Size = UDim2.new(1, 0, 1, -(H_TOP + H_TABS)), BackgroundTransparency = 1,
+}, win)
+local tabs = {}
+local Tab = {}
+Tab.__index = Tab
+function UI.select(t)
+for _, o in ipairs(tabs) do
+local on = (o == t)
+o.page.Visible = on
+tween(o.btn, { BackgroundColor3 = on and theme.TabOn or theme.TabOff }, 0.15)
+o.btn.TextColor3 = on and theme.TabTextOn or theme.Text
+end
+end
+function UI.tab(name)
+local btn = new("TextButton", {
+Size = UDim2.fromOffset(76, 24), BackgroundColor3 = theme.TabOff, Text = name, Font = Enum.Font.GothamMedium,
+TextSize = 12, TextColor3 = theme.Text, AutoButtonColor = false, BorderSizePixel = 0, LayoutOrder = #tabs + 1,
+}, tabBar)
+round(btn, 12)
+local page = new("ScrollingFrame", {
+Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+ScrollingDirection = Enum.ScrollingDirection.Y, Visible = false,
+}, pages)
+new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, page)
+new("UIPadding", {
+PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 12), PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 10),
+}, page)
+local t = setmetatable({ btn = btn, page = page, order = 0 }, Tab)
+tabs[#tabs + 1] = t
+track(btn.MouseButton1Click:Connect(function() UI.select(t) end))
+return t
+end
+local function safe(cb, ...)
+if cb then
+local ok, err = pcall(cb, ...)
+if not ok then warn("[ICWL] callback error: " .. tostring(err)) end
+end
+end
+function Tab:card(h)
+self.order += 1
+local c = new("Frame", {
+Size = UDim2.new(1, 0, 0, h), BackgroundColor3 = theme.Element, BorderSizePixel = 0, LayoutOrder = self.order,
+}, self.page)
+round(c, 7)
+outline(c, theme.Stroke, 1, 0.3)
+return c
+end
+local function hitArea(parent)
+return new("TextButton", {
+Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 5,
+}, parent)
+end
+function Tab:Section(name)
+self.order += 1
+label(self.page, {
+Size = UDim2.new(1, 0, 0, 18), Text = string.upper(name), TextSize = 11, Font = Enum.Font.GothamBold,
+TextColor3 = theme.SubText, LayoutOrder = self.order,
+})
+end
+function Tab:Toggle(o)
+local c = self:card(38)
+label(c, { Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -70, 1, 0), Text = o.Name })
+local tr = new("Frame", {
+AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(38, 20),
+BackgroundColor3 = theme.Off, BorderSizePixel = 0,
+}, c)
+round(tr, 10)
+local knob = new("Frame", {
+AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0), Size = UDim2.fromOffset(14, 14),
+BackgroundColor3 = theme.White, BorderSizePixel = 0,
+}, tr)
+round(knob, 7)
+local hit = hitArea(c)
+local obj = { value = o.Default and true or false, hit = hit }
+local function paint()
+tween(tr, { BackgroundColor3 = obj.value and theme.On or theme.Off }, 0.15)
+tween(knob, { Position = UDim2.new(0, obj.value and 21 or 3, 0.5, 0) }, 0.15)
+end
+function obj.Set(v, fire)
+obj.value = v and true or false
+paint()
+if fire then safe(o.Callback, obj.value) end
+end
+track(hit.MouseButton1Click:Connect(function() obj.Set(not obj.value, true) end))
+paint()
+return obj
+end
+function Tab:Button(o)
+local c = self:card(36)
+label(c, { Size = UDim2.fromScale(1, 1), Text = o.Name, TextXAlignment = Enum.TextXAlignment.Center })
+local hit = hitArea(c)
+track(hit.MouseButton1Down:Connect(function() tween(c, { BackgroundColor3 = theme.ElementHover }, 0.08) end))
+track(hit.MouseLeave:Connect(function() tween(c, { BackgroundColor3 = theme.Element }, 0.12) end))
+track(hit.MouseButton1Up:Connect(function() tween(c, { BackgroundColor3 = theme.Element }, 0.12) end))
+track(hit.MouseButton1Click:Connect(function() safe(o.Callback) end))
+return { hit = hit }
+end
+function Tab:Segmented(o)
+local c = self:card(58)
+label(c, { Position = UDim2.fromOffset(12, 4), Size = UDim2.new(1, -24, 0, 22), Text = o.Name })
+local row = new("Frame", { Position = UDim2.fromOffset(10, 29), Size = UDim2.new(1, -20, 0, 22), BackgroundTransparency = 1 }, c)
+new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, row)
+local n = #o.Options
+local obj = { value = o.Default, btns = {} }
+local function paint()
+for name, b in pairs(obj.btns) do
+local on = (name == obj.value)
+tween(b, { BackgroundColor3 = on and theme.On or theme.Track }, 0.12)
+b.TextColor3 = on and theme.White or theme.SubText
+end
+end
+function obj.Set(v, fire)
+obj.value = v
+paint()
+if fire then safe(o.Callback, v) end
+end
+for i, name in ipairs(o.Options) do
+local b = new("TextButton", {
+Size = UDim2.new(1 / n, -math.floor(4 * (n - 1) / n), 1, 0), BackgroundColor3 = theme.Track, BorderSizePixel = 0,
+Text = name, Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = theme.SubText, AutoButtonColor = false, LayoutOrder = i,
+}, row)
+round(b, 6)
+obj.btns[name] = b
+track(b.MouseButton1Click:Connect(function() obj.Set(name, true) end))
+end
+paint()
+return obj
+end
+function Tab:Slider(o)
+local c = self:card(54)
+label(c, { Position = UDim2.fromOffset(12, 4), Size = UDim2.new(0.6, 0, 0, 22), Text = o.Name })
+local valL = label(c, {
+AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 4), Size = UDim2.new(0.4, 0, 0, 22),
+TextXAlignment = Enum.TextXAlignment.Right, TextColor3 = theme.SubText,
+})
+local bar = new("Frame", { Position = UDim2.fromOffset(12, 32), Size = UDim2.new(1, -24, 0, 12), BackgroundColor3 = theme.Track, BorderSizePixel = 0 }, c)
+round(bar, 6)
+local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = theme.On, BorderSizePixel = 0 }, bar)
+round(fill, 6)
+local obj = { value = o.Default }
+local function paint()
+local frac = (obj.value - o.Min) / (o.Max - o.Min)
+fill.Size = UDim2.new(math.clamp(frac, 0.02, 1), 0, 1, 0)
+valL.Text = string.format("%.1f", obj.value) .. (o.Suffix or "")
+end
+function obj.Set(v, fire)
+obj.value = math.clamp(v, o.Min, o.Max)
+paint()
+if fire then safe(o.Callback, obj.value) end
+end
+local dragging = false
+local function fromX(x)
+local w = math.max(bar.AbsoluteSize.X, 1)
+local rel = math.clamp((x - bar.AbsolutePosition.X) / w, 0, 1)
+local v = o.Min + rel * (o.Max - o.Min)
+obj.Set(o.Min + math.floor((v - o.Min) / o.Step + 0.5) * o.Step, false)
+end
+track(bar.InputBegan:Connect(function(i)
+if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+dragging = true
+fromX(i.Position.X)
+local cn
+cn = i.Changed:Connect(function()
+if i.UserInputState == Enum.UserInputState.End then
+dragging = false
+cn:Disconnect()
+safe(o.Callback, obj.value)
+end
+end)
+end
+end))
+track(UserInputService.InputChanged:Connect(function(i)
+if dragging and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+fromX(i.Position.X)
+end
+end))
+paint()
+return obj
+end
+function Tab:Paragraph(o)
+self.order += 1
+local c = new("Frame", {
+Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = theme.Element,
+BorderSizePixel = 0, LayoutOrder = self.order,
+}, self.page)
+round(c, 7)
+outline(c, theme.Stroke, 1, 0.3)
+new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, c)
+new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, c)
+label(c, { Size = UDim2.new(1, 0, 0, 16), Text = o.Title, Font = Enum.Font.GothamBold, LayoutOrder = 1 })
+label(c, {
+Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = o.Content, TextWrapped = true,
+TextYAlignment = Enum.TextYAlignment.Top, TextSize = 12, TextColor3 = theme.SubText, Font = Enum.Font.Gotham, LayoutOrder = 2,
+})
+end
+local toastHost = new("Frame", {
+AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -14, 1, -14), Size = UDim2.fromOffset(250, 300), BackgroundTransparency = 1,
+}, screen)
+new("UIListLayout", {
+VerticalAlignment = Enum.VerticalAlignment.Bottom, HorizontalAlignment = Enum.HorizontalAlignment.Right,
+Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder,
+}, toastHost)
+function UI.notify(title, content, dur)
+local f = new("Frame", {
+Size = UDim2.fromOffset(250, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = theme.Element,
+BackgroundTransparency = 1, BorderSizePixel = 0,
+}, toastHost)
+round(f, 8)
+local st = outline(f, theme.On, 1, 1)
+new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, f)
+new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, f)
+local t1 = label(f, { Size = UDim2.new(1, 0, 0, 16), Text = title, Font = Enum.Font.GothamBold, TextTransparency = 1, LayoutOrder = 1 })
+local t2 = label(f, {
+Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = content, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top,
+TextSize = 12, TextColor3 = theme.SubText, Font = Enum.Font.Gotham, TextTransparency = 1, LayoutOrder = 2,
+})
+tween(f, { BackgroundTransparency = 0.05 }, 0.25)
+tween(st, { Transparency = 0.3 }, 0.25)
+tween(t1, { TextTransparency = 0 }, 0.25)
+tween(t2, { TextTransparency = 0 }, 0.25)
+task.delay(dur or 4, function()
+task.wait(dur or 4)
+tween(f, { BackgroundTransparency = 1 }, 0.25)
+tween(st, { Transparency = 1 }, 0.25)
+tween(t1, { TextTransparency = 1 }, 0.25)
+tween(t2, { TextTransparency = 1 }, 0.25)
+task.wait(0.3)
+pcall(function() f:Destroy() end)
+end)
+end
+local fab = new("TextButton", {
+Size = UDim2.fromOffset(46, 26), Position = UDim2.new(1, -64, 0, 64), Text = "ICWL", Font = Enum.Font.GothamBold,
+TextSize = 12, TextColor3 = theme.Text, BackgroundColor3 = theme.Topbar, AutoButtonColor = false, BorderSizePixel = 0,
+}, screen)
+round(fab, 13)
+outline(fab, theme.On, 1, 0.3)
+makeDraggable(fab, fab, function() win.Visible = not win.Visible end)
+local minimized = false
+track(btnMin.MouseButton1Click:Connect(function()
+minimized = not minimized
+tabBar.Visible = not minimized
+pages.Visible = not minimized
+tween(win, { Size = UDim2.fromOffset(W, minimized and H_TOP or H_FULL) }, 0.2)
+end))
+track(btnClose.MouseButton1Click:Connect(function() if App.unload then App.unload() end end))
+local tMain = UI.tab("Main")
+local tSet = UI.tab("Settings")
+local tInfo = UI.tab("Info")
+local resCard = tMain:card(126)
+local moveL = label(resCard, {
+Position = UDim2.fromOffset(12, 4), Size = UDim2.new(1, -24, 0, 34), Text = "Starting...", Font = Enum.Font.GothamBold, TextSize = 26,
+})
+local infoL = label(resCard, {
+Position = UDim2.fromOffset(12, 38), Size = UDim2.new(1, -24, 0, 16), Text = "", Font = Enum.Font.Gotham, TextSize = 12,
+TextColor3 = theme.SubText,
+})
+local barBack = new("Frame", { Position = UDim2.fromOffset(12, 60), Size = UDim2.new(1, -24, 0, 8), BackgroundColor3 = theme.Track, BorderSizePixel = 0 }, resCard)
+round(barBack, 4)
+local barFill = new("Frame", { Size = UDim2.fromScale(0.5, 1), BackgroundColor3 = theme.Warn, BorderSizePixel = 0 }, barBack)
+round(barFill, 4)
+new("Frame", {
+AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0), Size = UDim2.new(0, 2, 1, 0),
+BackgroundColor3 = theme.Element, BorderSizePixel = 0,
+}, barBack)
+local altL = label(resCard, {
+Position = UDim2.fromOffset(12, 74), Size = UDim2.new(1, -24, 0, 46), Text = "", Font = Enum.Font.Gotham, TextSize = 12,
+TextColor3 = theme.SubText, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top,
+})
+UI.el.auto = tMain:Toggle({
+Name = "Auto analyze", Default = state.auto,
+Callback = function(v)
+state.auto = v
+if not v and App.hideArrows then App.hideArrows() end
+end,
+})
+UI.el.show = tMain:Toggle({
+Name = "Show arrows", Default = state.showArrows,
+Callback = function(v)
+state.showArrows = v
+if App.redraw then App.redraw() end
+end,
+})
+UI.el.now = tMain:Button({ Name = "Analyze now", Callback = function() if App.analyze then App.analyze(true) end end })
+tSet:Section("Game")
+UI.el.color = tSet:Segmented({
+Name = "I play", Options = { "White", "Black" }, Default = "White",
+Callback = function(v)
+state.color = (v == "White") and 1 or -1
+state.colorConfirmed = true
+if App.invalidate then App.invalidate(true) end
+end,
+})
+UI.el.orient = tSet:Segmented({
+Name = "Board orientation", Options = { "Auto", "White down", "Black down" }, Default = "Auto",
+Callback = function(v)
+state.orient = (v == "Auto") and "Auto" or (v == "White down" and "W" or "B")
+state.colorConfirmed = true
+if App.invalidate then App.invalidate(true) end
+end,
+})
+tSet:Section("Arrows")
+UI.el.lines = tSet:Segmented({
+Name = "Arrows shown", Options = { "1", "2", "3" }, Default = tostring(state.lines),
+Callback = function(v)
+state.lines = tonumber(v)
+if App.invalidate then App.invalidate(false) end
+end,
+})
+UI.el.threat = tSet:Toggle({
+Name = "Red threat arrow", Default = state.threat,
+Callback = function(v)
+state.threat = v
+if App.invalidate then App.invalidate(false) end
+end,
+})
+UI.el.squares = tSet:Toggle({
+Name = "Highlight squares", Default = state.showSquares,
+Callback = function(v) state.showSquares = v if App.redraw then App.redraw() end end,
+})
+UI.el.alts = tSet:Toggle({
+Name = "Alternative arrows", Default = state.showAlts,
+Callback = function(v) state.showAlts = v if App.redraw then App.redraw() end end,
+})
+UI.el.thick = tSet:Slider({
+Name = "Arrow thickness", Min = 0.5, Max = 1.8, Step = 0.1, Default = state.thick, Suffix = " x",
+Callback = function(v) state.thick = v if App.redraw then App.redraw() end end,
+})
+UI.el.opacity = tSet:Slider({
+Name = "Arrow opacity", Min = 0.3, Max = 1, Step = 0.1, Default = state.opacity, Suffix = "",
+Callback = function(v) state.opacity = v if App.redraw then App.redraw() end end,
+})
+UI.el.alerts = tSet:Toggle({ Name = "Move check alerts", Default = state.alerts, Callback = function(v) state.alerts = v end })
+tSet:Section("Engine")
+UI.el.cloud = tSet:Toggle({
+Name = "Lichess opening book", Default = state.cloud,
+Callback = function(v)
+state.cloud = v
+if App.invalidate then App.invalidate(false) end
+end,
+})
+UI.el.think = tSet:Slider({
+Name = "Think time", Min = 0.5, Max = 8, Step = 0.5, Default = state.think, Suffix = " s",
+Callback = function(v)
+state.think = v
+if App.invalidate then App.invalidate(false) end
+end,
+})
+tSet:Section("Tools")
+UI.el.redraw = tSet:Button({ Name = "Redraw arrows", Callback = function() if App.redraw then App.redraw() end end })
+UI.el.cal = tSet:Button({ Name = "Calibrate pieces (start position)", Callback = function() if App.calibrate then App.calibrate() end end })
+UI.el.unload = tSet:Button({ Name = "Unload script", Callback = function() if App.unload then App.unload() end end })
+tInfo:Paragraph({
+Title = "Arrows",
+Content = "Green = best move. Blue = alternatives. Red = what the opponent threatens. Yellow square = piece to move.",
+})
+tInfo:Paragraph({
+Title = "First time",
+Content = "Open a game with the starting position on screen. The script learns the piece images by itself. If it asks, set 'I play' (Settings) to the colour at the bottom and press Calibrate.",
+})
+tInfo:Paragraph({
+Title = "Tips",
+Content = "Use 'No Powers' mode: the engine only knows normal chess. Tap the ICWL button to hide or show this window. Drag the top bar to move it.",
+})
+UI.select(tMain)
+local function winChance(cp) return 1 / (1 + 10 ^ (-cp / 400)) end
+local function scoreStr(l)
+if l.mate then return l.mate > 0 and ("M" .. l.mate) or ("-M" .. -l.mate) end
+return string.format("%+.2f", (l.cp or 0) / 100)
+end
+local function setBar(frac, color)
+barFill.Size = UDim2.fromScale(math.clamp(frac, 0.02, 1), 1)
+barFill.BackgroundColor3 = color
+end
+function UI.setStatus(big, small, isErr)
+moveL.Text = big
+moveL.TextColor3 = isErr and theme.Bad or theme.Text
+infoL.Text = small or ""
+altL.Text = ""
+setBar(0.5, theme.Warn)
+end
+function UI.showResult(lines, threatSan, extra, sqName, note)
+local l1 = lines[1]
+local m = l1.move
+moveL.Text = l1.san or (sqName(m.f) .. "-" .. sqName(m.t))
+local frac
+if l1.mate then frac = l1.mate > 0 and 1 or 0 else frac = winChance(l1.cp or 0) end
+local color = frac >= 0.58 and theme.Good or (frac <= 0.42 and theme.Bad or theme.Warn)
+moveL.TextColor3 = color
+setBar(frac, color)
+infoL.Text = sqName(m.f) .. " > " .. sqName(m.t) .. "   " .. scoreStr(l1) .. "   " .. (l1.tag or "") .. (extra or "")
+local parts = {}
+for i = 2, #lines do
+parts[#parts + 1] = i .. ") " .. (lines[i].san or "?") .. " " .. scoreStr(lines[i])
+end
+if threatSan then parts[#parts + 1] = "Threat: " .. threatSan end
+if note then parts[#parts + 1] = note end
+altL.Text = table.concat(parts, "    ")
+end
+print("[ICWL] UI ready")
+UI.notify("ICWL Assistant", "Loaded. Open a game and show the starting position.", 5)
+return UI, screen, COL
+end
+genv.ICWL_BuildUI = build
+status("ICWL 2/3: built-in UI ready (only needed if Rayfield cannot load). Now run part 3.", false)
