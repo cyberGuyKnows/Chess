@@ -1,0 +1,86 @@
+local genv = (getgenv and getgenv()) or _G
+local function status(text, isErr)
+	print("[ICWL] " .. text)
+	pcall(function()
+		local pg = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui", 5)
+		local sg = pg:FindFirstChild("ICWL_Status")
+		if not sg then
+			sg = Instance.new("ScreenGui")
+			sg.Name = "ICWL_Status"
+			sg.ResetOnSpawn = false
+			sg.DisplayOrder = 10000
+			sg.IgnoreGuiInset = true
+			sg.Parent = pg
+			local f = Instance.new("Frame")
+			f.Name = "F"
+			f.AnchorPoint = Vector2.new(0.5, 0)
+			f.Position = UDim2.new(0.5, 0, 0, 8)
+			f.Size = UDim2.fromOffset(440, 0)
+			f.AutomaticSize = Enum.AutomaticSize.Y
+			f.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+			f.BorderSizePixel = 0
+			f.Parent = sg
+			local c = Instance.new("UICorner")
+			c.CornerRadius = UDim.new(0, 8)
+			c.Parent = f
+			local p = Instance.new("UIPadding")
+			p.PaddingLeft = UDim.new(0, 10)
+			p.PaddingRight = UDim.new(0, 10)
+			p.PaddingTop = UDim.new(0, 8)
+			p.PaddingBottom = UDim.new(0, 8)
+			p.Parent = f
+			local l = Instance.new("TextLabel")
+			l.Name = "L"
+			l.Size = UDim2.new(1, 0, 0, 0)
+			l.AutomaticSize = Enum.AutomaticSize.Y
+			l.BackgroundTransparency = 1
+			l.TextWrapped = true
+			l.TextXAlignment = Enum.TextXAlignment.Left
+			l.TextYAlignment = Enum.TextYAlignment.Top
+			l.Font = Enum.Font.Gotham
+			l.TextSize = 12
+			l.Text = ""
+			l.Parent = f
+		end
+		local l = sg.F.L
+		l.Text = text
+		l.TextColor3 = isErr and Color3.fromRGB(255, 120, 120) or Color3.fromRGB(240, 240, 240)
+		genv.ICWL_tok = (genv.ICWL_tok or 0) + 1
+		local my = genv.ICWL_tok
+		if not isErr then
+			task.delay(7, function()
+				if genv.ICWL_tok == my and sg.Parent then sg:Destroy() end
+			end)
+		end
+	end)
+end
+
+-- ===== EDIT THESE: raw links to your uploaded copies of the files =====
+local URL = {
+	engine = "PASTE_RAW_LINK_TO_icwl_1_engine.lua",
+	arrows = "PASTE_RAW_LINK_TO_icwl_3_arrows.lua",
+	ui = "", -- optional: raw link to icwl_2_builtin_ui.lua (only if Rayfield is blocked on your device)
+}
+-- =====================================================================
+
+local function fetch(name, url)
+	if not url or url == "" then return true end
+	if url:find("PASTE_RAW_LINK") then return false, name .. ": no link set (edit the URL table at the top)" end
+	local ok, src = pcall(function() return game:HttpGet(url) end)
+	if not ok or type(src) ~= "string" or #src < 50 then return false, name .. ": download failed: " .. tostring(src):sub(1, 120) end
+	local f, err = loadstring(src, "ICWL_" .. name)
+	if not f then return false, name .. ": compile error: " .. tostring(err) end
+	local ok2, e2 = xpcall(f, function(m) return debug.traceback(tostring(m), 2) end)
+	if not ok2 then return false, name .. ": " .. tostring(e2):sub(1, 500) end
+	return true
+end
+
+status("ICWL: downloading...", false)
+for _, name in ipairs({ "engine", "ui", "arrows" }) do
+	local ok, err = fetch(name, URL[name])
+	if not ok then
+		status("ICWL LOADER ERROR: " .. tostring(err), true)
+		if setclipboard then pcall(setclipboard, tostring(err)) end
+		return
+	end
+end
