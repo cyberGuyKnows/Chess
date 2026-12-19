@@ -1,0 +1,1118 @@
+local genv = (getgenv and getgenv()) or _G
+local function status(text, isErr)
+print("[ICWL] " .. text)
+pcall(function()
+local pg = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui", 5)
+local sg = pg:FindFirstChild("ICWL_Status")
+if not sg then
+sg = Instance.new("ScreenGui")
+sg.Name = "ICWL_Status"
+sg.ResetOnSpawn = false
+sg.DisplayOrder = 10000
+sg.IgnoreGuiInset = true
+sg.Parent = pg
+local f = Instance.new("Frame")
+f.Name = "F"
+f.AnchorPoint = Vector2.new(0.5, 0)
+f.Position = UDim2.new(0.5, 0, 0, 8)
+f.Size = UDim2.fromOffset(440, 0)
+f.AutomaticSize = Enum.AutomaticSize.Y
+f.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+f.BorderSizePixel = 0
+f.Parent = sg
+local c = Instance.new("UICorner")
+c.CornerRadius = UDim.new(0, 8)
+c.Parent = f
+local p = Instance.new("UIPadding")
+p.PaddingLeft = UDim.new(0, 10)
+p.PaddingRight = UDim.new(0, 10)
+p.PaddingTop = UDim.new(0, 8)
+p.PaddingBottom = UDim.new(0, 8)
+p.Parent = f
+local l = Instance.new("TextLabel")
+l.Name = "L"
+l.Size = UDim2.new(1, 0, 0, 0)
+l.AutomaticSize = Enum.AutomaticSize.Y
+l.BackgroundTransparency = 1
+l.TextWrapped = true
+l.TextXAlignment = Enum.TextXAlignment.Left
+l.TextYAlignment = Enum.TextYAlignment.Top
+l.Font = Enum.Font.Gotham
+l.TextSize = 12
+l.Text = ""
+l.Parent = f
+end
+local l = sg.F.L
+l.Text = text
+l.TextColor3 = isErr and Color3.fromRGB(255, 120, 120) or Color3.fromRGB(240, 240, 240)
+genv.ICWL_tok = (genv.ICWL_tok or 0) + 1
+local my = genv.ICWL_tok
+if not isErr then
+task.delay(7, function()
+if genv.ICWL_tok == my and sg.Parent then sg:Destroy() end
+end)
+end
+end)
+end
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local GuiService = game:GetService("GuiService")
+local LocalPlayer = Players.LocalPlayer
+local Config = {
+UiParent = "playergui",
+UseRayfield = true,
+RayfieldUrl = "https://sirius.menu/rayfield",
+GuiRoot = nil,
+BoardFrame = nil,
+PieceOf = nil,
+ImageToPiece = {},
+OverlayOffset = Vector2.new(0, 0),
+ScanInterval = 0.3,
+MaxDepth = 14,
+}
+local ownGuis = {}
+local function randName()
+local g = HttpService:GenerateGUID(false):gsub("%-", "")
+return "G" .. g:sub(1, 10)
+end
+local function mount(sg)
+local ok = false
+if Config.UiParent ~= "playergui" then
+ok = pcall(function()
+local h = gethui and gethui()
+sg.Parent = h or game:GetService("CoreGui")
+end)
+end
+if not ok or not sg.Parent then
+sg.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end
+ownGuis[#ownGuis + 1] = sg
+end
+local function fatal(err)
+status("ICWL ERROR: " .. tostring(err):sub(1, 600), true)
+end
+local function main()
+print("[ICWL] starting")
+local Engine = genv.ICWL_Engine
+local BuildUI = genv.ICWL_BuildUI
+if not Engine then error("Run part 1 (engine) first") end
+if genv.ICWL_Unload then pcall(genv.ICWL_Unload) end
+local state = {
+auto = true, color = 1, orient = "Auto", cloud = true, think = 2.0, lines = 2, threat = true,
+busy = false, lastKey = nil, running = true, colorConfirmed = false, cand = nil, candN = 0,
+showArrows = true, showSquares = true, showAlts = true, thick = 1.0, opacity = 1.0, alerts = true,
+}
+local App = {}
+local conns = {}
+local function track(c) conns[#conns + 1] = c return c end
+local COL = {
+arrow = Color3.fromRGB(46, 204, 113), alt = Color3.fromRGB(80, 160, 255), alt2 = Color3.fromRGB(176, 140, 255),
+from = Color3.fromRGB(255, 205, 70), bad = Color3.fromRGB(235, 100, 100),
+}
+local function winChance(cp) return 1 / (1 + 10 ^ (-cp / 400)) end
+local function scoreStr(l)
+if l.mate then return l.mate > 0 and ("M" .. l.mate) or ("-M" .. -l.mate) end
+return string.format("%+.2f", (l.cp or 0) / 100)
+end
+local function loadRayfield()
+if not Config.UseRayfield then return nil end
+local ok, lib = pcall(function() return loadstring(game:HttpGet(Config.RayfieldUrl))() end)
+if ok and type(lib) == "table" and lib.CreateWindow then return lib end
+warn("[ICWL] Rayfield could not load: " .. tostring(lib))
+return nil
+end
+local function buildRayfield(Rayfield)
+local UI = { el = {} }
+local ready = false
+local function pick(o) if type(o) == "table" then return o[1] end return o end
+local function fire(force) if ready and App.invalidate then App.invalidate(force) end end
+local Window = Rayfield:CreateWindow({
+Name = "ICWL Assistant", LoadingTitle = "ICWL Smart Arrows", LoadingSubtitle = "for Stalemate",
+ConfigurationSaving = { Enabled = false }, Discord = { Enabled = false }, KeySystem = false,
+DisableRayfieldPrompts = true, DisableBuildWarnings = true,
+})
+local Main = Window:CreateTab("Main")
+local Set = Window:CreateTab("Settings")
+local Info = Window:CreateTab("Info")
+local card = Main:CreateParagraph({ Title = "Starting...", Content = "Open a game with the starting position on screen." })
+Main:CreateToggle({
+Name = "Auto analyze", CurrentValue = state.auto, Flag = "ICWL_auto",
+Callback = function(v)
+state.auto = v
+if not v and ready and App.hideArrows then App.hideArrows() end
+end,
+})
+Main:CreateToggle({
+Name = "Show arrows", CurrentValue = state.showArrows, Flag = "ICWL_show",
+Callback = function(v)
+state.showArrows = v
+if ready and App.redraw then App.redraw() end
+end,
+})
+Main:CreateButton({ Name = "Analyze now", Callback = function() if App.analyze then App.analyze(true) end end })
+Main:CreateToggle({
+Name = "Red threat arrow", CurrentValue = state.threat, Flag = "ICWL_threat",
+Callback = function(v) state.threat = v fire(false) end,
+})
+Set:CreateSection("Game")
+Set:CreateDropdown({
+Name = "I play", Options = { "White", "Black" }, CurrentOption = { "White" }, MultipleOptions = false, Flag = "ICWL_color",
+Callback = function(o)
+if not ready then return end
+state.color = (pick(o) == "White") and 1 or -1
+state.colorConfirmed = true
+fire(true)
+end,
+})
+Set:CreateDropdown({
+Name = "Board orientation", Options = { "Auto", "White down", "Black down" }, CurrentOption = { "Auto" }, MultipleOptions = false,
+Flag = "ICWL_orient",
+Callback = function(o)
+if not ready then return end
+local v = pick(o)
+state.orient = (v == "Auto") and "Auto" or (v == "White down" and "W" or "B")
+state.colorConfirmed = true
+fire(true)
+end,
+})
+Set:CreateSection("Arrows")
+Set:CreateDropdown({
+Name = "Arrows shown", Options = { "1", "2", "3" }, CurrentOption = { tostring(state.lines) }, MultipleOptions = false, Flag = "ICWL_lines",
+Callback = function(o)
+if not ready then return end
+state.lines = tonumber(pick(o)) or 2
+fire(false)
+end,
+})
+Set:CreateToggle({
+Name = "Highlight squares", CurrentValue = state.showSquares, Flag = "ICWL_squares",
+Callback = function(v) state.showSquares = v if ready and App.redraw then App.redraw() end end,
+})
+Set:CreateToggle({
+Name = "Alternative arrows", CurrentValue = state.showAlts, Flag = "ICWL_alts",
+Callback = function(v) state.showAlts = v if ready and App.redraw then App.redraw() end end,
+})
+Set:CreateSlider({
+Name = "Arrow thickness", Range = { 0.5, 1.8 }, Increment = 0.1, Suffix = " x", CurrentValue = state.thick, Flag = "ICWL_thick",
+Callback = function(v) state.thick = v if ready and App.redraw then App.redraw() end end,
+})
+Set:CreateSlider({
+Name = "Arrow opacity", Range = { 0.3, 1 }, Increment = 0.1, Suffix = "", CurrentValue = state.opacity, Flag = "ICWL_opacity",
+Callback = function(v) state.opacity = v if ready and App.redraw then App.redraw() end end,
+})
+Set:CreateSection("Alerts")
+Set:CreateToggle({ Name = "Move check alerts", CurrentValue = state.alerts, Flag = "ICWL_alerts", Callback = function(v) state.alerts = v end })
+Set:CreateSection("Engine")
+Set:CreateToggle({
+Name = "Lichess opening book", CurrentValue = state.cloud, Flag = "ICWL_cloud",
+Callback = function(v) state.cloud = v fire(false) end,
+})
+Set:CreateSlider({
+Name = "Think time", Range = { 0.5, 8 }, Increment = 0.5, Suffix = " s", CurrentValue = state.think, Flag = "ICWL_think",
+Callback = function(v)
+state.think = v
+fire(false)
+end,
+})
+Set:CreateSection("Tools")
+Set:CreateButton({ Name = "Redraw arrows", Callback = function() if App.redraw then App.redraw() end end })
+Set:CreateButton({ Name = "Calibrate pieces (start position)", Callback = function() if App.calibrate then App.calibrate() end end })
+Set:CreateButton({ Name = "Unload script", Callback = function() if App.unload then App.unload() end end })
+Info:CreateParagraph({ Title = "Arrows", Content = "Green = best move. Blue = alternatives. Red = what the opponent threatens. Yellow square = piece to move." })
+Info:CreateParagraph({ Title = "Move check", Content = "After each of your moves it tells you if it was best, good, an inaccuracy, a mistake or a blunder." })
+Info:CreateParagraph({ Title = "First time", Content = "Open a game with the starting position on screen. It learns the piece images by itself. If asked, set 'I play' to the colour at the bottom and press Calibrate." })
+Info:CreateParagraph({ Title = "Tips", Content = "Use 'No Powers' mode: the engine only knows normal chess." })
+ready = true
+function UI.setStatus(big, small, isErr)
+card:Set({ Title = big, Content = (small and small ~= "") and small or " " })
+end
+function UI.showResult(lines, threatSan, extra, sqName, note)
+local l1 = lines[1]
+local m = l1.move
+local frac
+if l1.mate then frac = l1.mate > 0 and 1 or 0 else frac = winChance(l1.cp or 0) end
+local n = math.floor(frac * 20 + 0.5)
+local out = {
+sqName(m.f) .. " > " .. sqName(m.t) .. "    " .. (l1.tag or "") .. (extra or ""),
+"Eval [" .. string.rep("#", n) .. string.rep("-", 20 - n) .. "] " .. math.floor(frac * 100 + 0.5) .. "%",
+}
+for i = 2, #lines do out[#out + 1] = i .. ") " .. (lines[i].san or "?") .. "  " .. scoreStr(lines[i]) end
+if threatSan then out[#out + 1] = "Threat: " .. threatSan end
+if note then out[#out + 1] = note end
+card:Set({ Title = (l1.san or "?") .. "   " .. scoreStr(l1), Content = table.concat(out, "\n") })
+end
+function UI.notify(title, content, dur)
+pcall(function() Rayfield:Notify({ Title = title, Content = content, Duration = dur or 4 }) end)
+end
+function UI.destroy() pcall(function() Rayfield:Destroy() end) end
+return UI
+end
+local UI, screen
+local Rayfield = loadRayfield()
+if Rayfield then
+local ok, res = pcall(buildRayfield, Rayfield)
+if ok then UI = res else warn("[ICWL] Rayfield UI failed: " .. tostring(res)) end
+end
+if not UI then
+if not BuildUI then error("Rayfield could not load and the built-in UI is missing: run part 2, then part 3 again.") end
+UI, screen = BuildUI({ Config = Config, state = state, App = App, track = track, mount = mount, randName = randName })
+end
+local PCHAR = { "p", "n", "b", "r", "q", "k" }
+local PIDX = { p = 1, n = 2, b = 3, r = 4, q = 5, k = 6 }
+local function sqName(idx)
+return string.char(97 + (idx - 1) % 8) .. tostring((idx - 1) // 8 + 1)
+end
+local function toFEN(pos)
+local rows = {}
+for r = 7, 0, -1 do
+local s, empty = "", 0
+for f = 0, 7 do
+local p = pos.board[r * 8 + f + 1]
+if p == 0 then
+empty += 1
+else
+if empty > 0 then s ..= tostring(empty); empty = 0 end
+local ch = PCHAR[p > 0 and p or -p]
+s ..= (p > 0) and ch:upper() or ch
+end
+end
+if empty > 0 then s ..= tostring(empty) end
+rows[#rows + 1] = s
+end
+local cr = (pos.wk and "K" or "") .. (pos.wq and "Q" or "") .. (pos.bk and "k" or "") .. (pos.bq and "q" or "")
+if cr == "" then cr = "-" end
+return table.concat(rows, "/") .. " " .. (pos.side == 1 and "w" or "b") .. " " .. cr .. " "
+.. (pos.ep and sqName(pos.ep) or "-") .. " " .. tostring(pos.half or 0) .. " 1"
+end
+local function parseUCI(mv)
+if type(mv) ~= "string" or #mv < 4 then return nil end
+local ff, fr, tf, tr = mv:byte(1) - 96, tonumber(mv:sub(2, 2)), mv:byte(3) - 96, tonumber(mv:sub(4, 4))
+if not (fr and tr) or ff < 1 or ff > 8 or tf < 1 or tf > 8 or fr < 1 or fr > 8 or tr < 1 or tr > 8 then return nil end
+return (fr - 1) * 8 + ff, (tr - 1) * 8 + tf, mv:sub(5, 5)
+end
+local function boardKey(pos)
+return table.concat(pos.board, ",")
+end
+local function cloudLines(fen, n)
+local req = (typeof(syn) == "table" and syn.request) or http_request or request
+if not req then return nil, "no http function in this executor" end
+local okU, enc = pcall(HttpService.UrlEncode, HttpService, fen)
+if not okU then return nil, "urlencode failed" end
+local url = "https://lichess.org/api/cloud-eval?multiPv=" .. tostring(n) .. "&fen=" .. enc
+local ok, res = pcall(req, { Url = url, Method = "GET" })
+if not ok or type(res) ~= "table" then return nil, "cloud request failed" end
+if res.StatusCode ~= 200 then return nil, "cloud HTTP " .. tostring(res.StatusCode) end
+local ok2, data = pcall(HttpService.JSONDecode, HttpService, res.Body)
+if not ok2 or type(data) ~= "table" or type(data.pvs) ~= "table" or not data.pvs[1] then
+return nil, "cloud bad reply"
+end
+local out = {}
+for _, pv in ipairs(data.pvs) do
+local mv = tostring(pv.moves or ""):match("^(%S+)")
+if mv then out[#out + 1] = { uci = mv, cp = pv.cp, mate = pv.mate, depth = data.depth } end
+end
+if #out == 0 then return nil, "cloud empty" end
+return out
+end
+local Learned = genv.ICWL_Learned or {} -- signature -> piece char ("P","n",...)
+genv.ICWL_Learned = Learned
+local GLYPH = {}
+for i, ch in ipairs({ "K", "Q", "R", "B", "N", "P" }) do
+GLYPH[utf8.char(0x2654 + i - 1)] = ch
+GLYPH[utf8.char(0x265A + i - 1)] = ch:lower()
+end
+local WORD = { king = "K", queen = "Q", rook = "R", bishop = "B", knight = "N", pawn = "P" }
+local BACK = { "R", "N", "B", "Q", "K", "B", "N", "R" }
+local function isShown(obj)
+local o = obj
+while o do
+if o:IsA("GuiObject") and not o.Visible then return false end
+if o:IsA("LayerCollector") and not o.Enabled then return false end
+o = o.Parent
+end
+return true
+end
+local function signature(obj)
+if obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+if obj.Image == "" then return nil end
+return table.concat({
+obj.Image, tostring(obj.ImageColor3), tostring(obj.ImageRectOffset), tostring(obj.ImageRectSize),
+}, "|")
+end
+if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+local t = obj.Text
+if t ~= "" and utf8.len(t) == 1 and t:byte(1) > 127 then
+return "T|" .. t .. "|" .. tostring(obj.TextColor3)
+end
+end
+return nil
+end
+local function classify(obj)
+if Config.PieceOf then
+local ok, r = pcall(Config.PieceOf, obj)
+if ok and type(r) == "string" and #r == 1 and PIDX[r:lower()] then return r end
+end
+if obj:IsA("ImageLabel") or obj:IsA("ImageButton") then
+local m = Config.ImageToPiece[obj.Image]
+if m then return m end
+end
+local sig = signature(obj)
+if sig and Learned[sig] then return Learned[sig] end
+if next(Learned) ~= nil then return nil end -- calibrated: trust only learned signatures
+if sig and sig:sub(1, 2) == "T|" then
+local g = GLYPH[obj.Text]
+if g then return g end
+end
+local s = obj.Name:lower()
+local ps = obj.Parent and obj.Parent.Name:lower() or ""
+local piece
+for w, c in pairs(WORD) do
+if s:find(w, 1, true) then piece = c break end
+end
+local color
+if s:find("white", 1, true) or ps:find("white", 1, true) then
+color = "w"
+elseif s:find("black", 1, true) or ps:find("black", 1, true) then
+color = "b"
+end
+if piece and color then return color == "w" and piece or piece:lower() end
+local c, p = s:match("^([wb])[_%-]?([pnbrqk])$")
+if c then
+p = p:upper()
+return c == "w" and p or p:lower()
+end
+return nil
+end
+local function cellSized(d, cell, cellY)
+local ds = d.AbsoluteSize
+return ds.X >= cell * 0.35 and ds.X <= cell * 1.3 and ds.Y >= cellY * 0.35 and ds.Y <= cellY * 1.3
+end
+local function collectPieces(board)
+local list = {}
+local bs = board.AbsoluteSize
+local cell, cellY = bs.X / 8, bs.Y / 8
+for _, d in ipairs(board:GetDescendants()) do
+if d:IsA("GuiObject") and d.Visible and cellSized(d, cell, cellY) then
+local ch = classify(d)
+if ch and isShown(d) then list[#list + 1] = { obj = d, ch = ch } end
+end
+end
+return list
+end
+local function detectBoard(root)
+if Config.BoardFrame then
+local ok, b = pcall(Config.BoardFrame, root)
+if ok and typeof(b) == "Instance" and b:IsA("GuiObject") then return b end
+end
+local best, bestCount, bestArea
+for _, o in ipairs(root:GetDescendants()) do
+if o:IsA("GuiObject") then
+local sz = o.AbsoluteSize
+if sz.X >= 200 and math.abs(sz.X - sz.Y) <= math.max(4, sz.X * 0.03) and isShown(o) then
+local cell = sz.X / 8
+local p = o.AbsolutePosition
+local n = 0
+for _, d in ipairs(o:GetDescendants()) do
+if d:IsA("GuiObject") and cellSized(d, cell, cell) then
+local c = d.AbsolutePosition + d.AbsoluteSize / 2
+if c.X > p.X and c.X < p.X + sz.X and c.Y > p.Y and c.Y < p.Y + sz.Y then n += 1 end
+end
+end
+if n >= 32 then
+local area = sz.X * sz.Y
+if not best or area < bestArea * 0.99 or (area <= bestArea * 1.01 and n > bestCount) then
+best, bestCount, bestArea = o, n, area
+end
+end
+end
+end
+end
+return best
+end
+local function labelOrientation(board)
+local rank1, rank8, fileA, fileH
+for _, d in ipairs(board:GetDescendants()) do
+if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible then
+local t = d.Text
+if #t == 1 then
+local c = d.AbsolutePosition + d.AbsoluteSize / 2
+local lt = t:lower()
+if lt == "1" then rank1 = c
+elseif lt == "8" then rank8 = c
+elseif lt == "a" then fileA = c
+elseif lt == "h" then fileH = c end
+end
+end
+end
+local votes = {}
+if rank1 and rank8 and math.abs(rank1.Y - rank8.Y) > 10 then votes[#votes + 1] = rank1.Y > rank8.Y end
+if fileA and fileH and math.abs(fileA.X - fileH.X) > 10 then votes[#votes + 1] = fileA.X < fileH.X end
+if #votes == 0 then return nil end
+for i = 2, #votes do
+if votes[i] ~= votes[1] then return nil end
+end
+return votes[1]
+end
+local Adapter = { cached = nil, nextDetect = 0, nextCal = 0, calMsg = nil }
+function Adapter.calibrate(state, board, auto)
+if not board then
+local root = Config.GuiRoot or LocalPlayer:FindFirstChildOfClass("PlayerGui")
+if not root then return false, "PlayerGui not found" end
+board = detectBoard(root)
+if not board then return false, "Board not found. Open the board screen first (or set Config.BoardFrame)." end
+Adapter.cached = board
+end
+local bp, bs = board.AbsolutePosition, board.AbsoluteSize
+local cell, cellY = bs.X / 8, bs.Y / 8
+local whiteBottom
+if state.orient == "W" then
+whiteBottom = true
+elseif state.orient == "B" then
+whiteBottom = false
+else
+local lab = labelOrientation(board)
+if lab ~= nil then
+whiteBottom = lab
+elseif auto and not state.colorConfirmed then
+return false, "Open Settings, choose 'I play' (White/Black = the pieces at the bottom), then press Calibrate."
+else
+whiteBottom = state.color == 1
+end
+end
+local buckets, bad = {}, {}
+for _, d in ipairs(board:GetDescendants()) do
+if d:IsA("GuiObject") then
+local sig = signature(d)
+if sig and cellSized(d, cell, cellY) and isShown(d) then
+local c = d.AbsolutePosition + d.AbsoluteSize / 2
+local fx, fy = (c.X - bp.X) / cell, (c.Y - bp.Y) / cellY
+if fx >= 0 and fx < 8 and fy >= 0 and fy < 8 then
+local col, row = math.floor(fx), math.floor(fy)
+local rank, file
+if whiteBottom then rank, file = 7 - row, col else rank, file = row, 7 - col end
+local exp
+if rank == 0 then exp = BACK[file + 1]
+elseif rank == 1 then exp = "P"
+elseif rank == 6 then exp = "p"
+elseif rank == 7 then exp = BACK[file + 1]:lower() end
+if exp then
+buckets[sig] = buckets[sig] or {}
+buckets[sig][exp] = (buckets[sig][exp] or 0) + 1
+else
+bad[sig] = true -- also appears on the empty middle ranks: not a piece
+end
+end
+end
+end
+end
+local learned, types, n = {}, {}, 0
+for sig, b in pairs(buckets) do
+if not bad[sig] then
+local only, cnt = nil, 0
+for e in pairs(b) do only = e; cnt += 1 end
+if cnt == 1 then
+learned[sig] = only
+if not types[only] then types[only] = true; n += 1 end
+end
+end
+end
+if n ~= 12 then
+return false, "Found " .. n .. "/12 piece types. The board must show the standard start position, and 'I play' must match the side at the bottom."
+end
+table.clear(Learned)
+for s, p in pairs(learned) do Learned[s] = p end
+return true, "Learned 12 piece types."
+end
+function Adapter.read(state)
+local root = Config.GuiRoot or LocalPlayer:FindFirstChildOfClass("PlayerGui")
+if not root then return nil, "PlayerGui not found" end
+local board = Adapter.cached
+if not (board and board.Parent and board:IsDescendantOf(root) and board.AbsoluteSize.X > 8 and isShown(board)) then
+Adapter.cached = nil
+if os.clock() < Adapter.nextDetect then return nil, "Looking for the board..." end
+board = detectBoard(root)
+if not board then
+Adapter.nextDetect = os.clock() + 2
+return nil, "Board not found. Open the board screen, or set Config.BoardFrame."
+end
+Adapter.cached = board
+end
+local pieces = collectPieces(board)
+if #pieces == 0 and next(Learned) == nil and os.clock() >= Adapter.nextCal then
+Adapter.nextCal = os.clock() + 2
+local ok, msg = Adapter.calibrate(state, board, true)
+Adapter.calMsg = (not ok) and msg or nil
+if ok then pieces = collectPieces(board) end
+end
+if #pieces == 0 then
+return nil, next(Learned) == nil
+and (Adapter.calMsg or "Piece images unknown. Show the starting position and press Calibrate.")
+or "No known pieces on the board."
+end
+local bp, bs = board.AbsolutePosition, board.AbsoluteSize
+local cell, cellY = bs.X / 8, bs.Y / 8
+local grid = {}
+local wRows, wN, bRows, bN = 0, 0, 0, 0
+local fit, total = 0, 0
+local pts = {}
+for _, pc in ipairs(pieces) do
+local o = pc.obj
+local c = o.AbsolutePosition + o.AbsoluteSize / 2
+local fx, fy = (c.X - bp.X) / cell, (c.Y - bp.Y) / cellY
+if fx >= 0 and fx < 8 and fy >= 0 and fy < 8 then
+local col, row = math.floor(fx), math.floor(fy)
+total += 1
+local dx, dy = fx - col, fy - row
+if dx > 0.15 and dx < 0.85 and dy > 0.15 and dy < 0.85 then fit += 1 end
+local key = row * 8 + col
+if grid[key] then
+Adapter.cached = nil
+return nil, "Two pieces on one cell (col " .. col .. ", row " .. row .. "): hidden duplicates or wrong frame."
+end
+grid[key] = pc.ch
+pts[#pts + 1] = { col, row, c.X, c.Y }
+if pc.ch == pc.ch:upper() then wRows += row; wN += 1 else bRows += row; bN += 1 end
+end
+end
+if total < 2 or fit < total * 0.85 then
+Adapter.cached = nil
+return nil, "Board grid mismatch (" .. fit .. "/" .. total .. " pieces centered in cells). Set Config.BoardFrame."
+end
+local whiteBottom
+if state.orient == "W" then
+whiteBottom = true
+elseif state.orient == "B" then
+whiteBottom = false
+else
+local lab = labelOrientation(board)
+if lab ~= nil then
+whiteBottom = lab
+else
+if wN == 0 or bN == 0 then return nil, "Need pieces of both colors to detect orientation" end
+whiteBottom = (wRows / wN) > (bRows / bN)
+end
+end
+local b = table.create(64, 0)
+local wKings, bKings, wCount, bCount = 0, 0, 0, 0
+for key, ch in pairs(grid) do
+local row, col = key // 8, key % 8
+local rank, file
+if whiteBottom then rank, file = 7 - row, col else rank, file = row, 7 - col end
+local t = PIDX[ch:lower()]
+local sgn = (ch == ch:upper()) and 1 or -1
+if t == 6 then
+if sgn == 1 then wKings += 1 else bKings += 1 end
+end
+if t == 1 and (rank == 0 or rank == 7) then
+return nil, "Pawn on a back rank: board read looks wrong (try the Board button)."
+end
+if sgn == 1 then wCount += 1 else bCount += 1 end
+b[rank * 8 + file + 1] = t * sgn
+end
+if wKings ~= 1 or bKings ~= 1 then
+return nil, "Expected one king per side, got " .. wKings .. " white / " .. bKings .. " black."
+end
+if wCount > 16 or bCount > 16 then
+return nil, "More than 16 pieces for one side: wrong frame or pieces."
+end
+local sg = board:FindFirstAncestorWhichIsA("ScreenGui")
+local function linfit(ci, vi)
+local n, sx, sxx, sy, sxy = 0, 0, 0, 0, 0
+for _, p in ipairs(pts) do
+local x, y = p[ci], p[vi]
+n += 1; sx += x; sxx += x * x; sy += y; sxy += x * y
+end
+local den = n * sxx - sx * sx
+if den <= 0 then return nil end
+local slope = (n * sxy - sx * sy) / den
+return (sy - slope * sx) / n, slope
+end
+local ax, bx = linfit(1, 3)
+local ay, by = linfit(2, 4)
+local function good(a0, s0, ci, vi, ref)
+if not (a0 and s0 and s0 > ref * 0.8 and s0 < ref * 1.25) then return false end
+for _, p in ipairs(pts) do
+if math.abs(a0 + s0 * p[ci] - p[vi]) > s0 * 0.3 then return false end
+end
+return true
+end
+if not good(ax, bx, 1, 3, cell) then ax, bx = bp.X + cell * 0.5, cell end
+if not good(ay, by, 2, 4, cellY) then ay, by = bp.Y + cellY * 0.5, cellY end
+local function center(idx)
+local r, f = (idx - 1) // 8, (idx - 1) % 8
+local col, row
+if whiteBottom then col, row = f, 7 - r else col, row = 7 - f, r end
+return Vector2.new(ax + bx * col, ay + by * row)
+end
+return { board = b }, {
+center = center, cell = math.min(bx, by), whiteBottom = whiteBottom,
+ignoreInset = sg and sg.IgnoreGuiInset or false, screenGui = sg,
+}
+end
+local START = (function()
+local b = table.create(64, 0)
+local back = { 4, 2, 3, 5, 6, 3, 2, 4 }
+for f = 1, 8 do
+b[f] = back[f]; b[8 + f] = 1; b[48 + f] = -1; b[56 + f] = -back[f]
+end
+return b
+end)()
+local Track = { pos = nil, assumed = true, hist = {} }
+local function posFromBoard(b, side)
+local pos = { board = table.clone(b), side = side, half = 0, wk = false, wq = false, bk = false, bq = false }
+Engine.inferRights(pos)
+Engine.setup(pos)
+return pos
+end
+function Track.update(b, state)
+local p = Track.pos
+if p and Engine.sameBoard(p.board, b) then
+if Track.assumed and p.side ~= state.color then
+p.side = state.color
+p.ep = nil
+Engine.setup(p)
+end
+return p, not Track.assumed
+end
+if p then
+local wasAssumed = Track.assumed
+local np, mv = Engine.explain(p, b, wasAssumed)
+if np then
+Track.pos, Track.assumed = np, false
+Track.hist[#Track.hist + 1] = { np.h1, np.h2 }
+Track.moveEvent = { from = p, moves = mv, to = np, certain = not wasAssumed }
+return np, true
+end
+end
+Track.hist = {}
+Track.moveEvent = nil
+state.note = nil
+state.prev = nil
+if Engine.sameBoard(b, START) then
+local pos = posFromBoard(b, 1)
+Track.pos, Track.assumed = pos, false
+Track.hist[1] = { pos.h1, pos.h2 }
+return pos, true
+end
+local pos = posFromBoard(b, state.color)
+Track.pos, Track.assumed = pos, true
+return pos, false
+end
+function Track.histSet()
+local set = {}
+for i = 1, #Track.hist - 1 do
+set[Track.hist[i][1]] = Track.hist[i][2]
+end
+return set
+end
+local overlayGui = Instance.new("ScreenGui")
+overlayGui.Name = randName()
+overlayGui.ResetOnSpawn = false
+overlayGui.DisplayOrder = 1000
+overlayGui.IgnoreGuiInset = true
+overlayGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+mount(overlayGui)
+local O = { arrows = {} }
+local OVERLAY_Z = 100000
+local HEAD_N = 9
+local function corner(o, r)
+local c = Instance.new("UICorner")
+c.CornerRadius = r
+c.Parent = o
+end
+local function px(r) return UDim.new(0, r) end
+local function mark(parent, color, transp, stroke, radius)
+local f = Instance.new("Frame")
+f.AnchorPoint = Vector2.new(0.5, 0.5)
+f.BackgroundColor3 = color
+f.BackgroundTransparency = transp
+f.BorderSizePixel = 0
+f.Active = false
+f.Visible = false
+f.ZIndex = OVERLAY_Z + 1
+if radius then corner(f, radius) end
+if stroke then
+local st = Instance.new("UIStroke")
+st.Color = color
+st.Thickness = 3
+st.Transparency = 0.1
+st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+st.Parent = f
+end
+f.Parent = parent
+return f
+end
+local function makeArrow(parent, color, transp)
+local A = { shaft = mark(parent, color, transp, false, UDim.new(0.5, 0)), slices = {} }
+for i = 1, HEAD_N do A.slices[i] = mark(parent, color, transp, false, nil) end
+return A
+end
+local function hideArrow(A)
+pcall(function()
+A.shaft.Visible = false
+for _, s in ipairs(A.slices) do s.Visible = false end
+end)
+end
+local function buildOverlay(parent)
+if O.root then pcall(function() O.root:Destroy() end) end
+local root = Instance.new("Frame")
+root.Name = randName()
+root.BackgroundTransparency = 1
+root.BorderSizePixel = 0
+root.Active = false
+root.Position = UDim2.fromOffset(0, 0)
+root.Size = UDim2.fromScale(1, 1)
+root.ZIndex = OVERLAY_Z
+local ok = pcall(function() root.Parent = parent end)
+if not ok or root.Parent == nil then root.Parent = overlayGui end
+O.root = root
+local probe = Instance.new("Frame")
+probe.BackgroundTransparency = 1
+probe.BorderSizePixel = 0
+probe.Active = false
+probe.Position = UDim2.fromOffset(0, 0)
+probe.Size = UDim2.fromOffset(100, 100)
+probe.ZIndex = OVERLAY_Z
+probe.Parent = root
+O.probe = probe
+O.hlFrom = mark(root, COL.from, 0.78, true, px(4))
+O.hlTo = mark(root, COL.arrow, 0.78, true, px(4))
+O.arrows.threat = makeArrow(root, COL.bad, 0.3)
+O.arrows.alt2 = makeArrow(root, COL.alt2, 0.4)
+O.arrows.alt1 = makeArrow(root, COL.alt, 0.35)
+O.arrows.main = makeArrow(root, COL.arrow, 0.12)
+end
+local function clearArrow()
+pcall(function() O.hlFrom.Visible = false; O.hlTo.Visible = false end)
+for _, A in pairs(O.arrows) do hideArrow(A) end
+end
+local function ensureOverlay(geom)
+local target = geom.screenGui or overlayGui
+local built = false
+if not O.root or O.root.Parent == nil then
+buildOverlay(target)
+built = true
+elseif O.root.Parent ~= target then
+local ok = pcall(function() O.root.Parent = target end)
+if not ok or O.root.Parent ~= target then
+buildOverlay(target)
+built = true
+end
+end
+if built then task.wait(0.05) end
+local nudge = Config.OverlayOffset
+if geom.screenGui and O.root.Parent == geom.screenGui then
+local ap, as = O.probe.AbsolutePosition, O.probe.AbsoluteSize
+if as.X > 1 and as.Y > 1 then
+local sc = as.X / 100
+return function(p) return (p - ap) / sc + nudge end, sc
+end
+return function(p) return p + nudge end, 1
+end
+local inset = Vector2.new(0, geom.ignoreInset and 0 or GuiService:GetGuiInset().Y)
+return function(p) return p + inset + nudge end, 1
+end
+local function placeArrow(A, a, b, cell, tf, alpha)
+local d = b - a
+local len = d.Magnitude
+if len < 2 then hideArrow(A) return end
+local u = d.Unit
+local ang = math.deg(math.atan2(d.Y, d.X))
+local thick = math.max(4, cell * 0.15 * tf * state.thick)
+local headW = thick * 2.7
+local headLen = math.min(math.max(cell * 0.4 * (0.8 + 0.2 * tf), thick * 1.5), len * 0.6)
+local a0 = a + u * (cell * 0.1)
+local base = b - u * headLen
+local shaftLen = math.max((base - a0):Dot(u) + 0.5, 2)
+local sc = a0 + u * (shaftLen / 2)
+local tr = 1 - alpha * state.opacity
+A.shaft.BackgroundTransparency = tr
+A.shaft.Size = UDim2.fromOffset(shaftLen, thick)
+A.shaft.Position = UDim2.fromOffset(sc.X, sc.Y)
+A.shaft.Rotation = ang
+A.shaft.Visible = true
+local sliceLen = headLen / HEAD_N
+for i, s in ipairs(A.slices) do
+local x = (i - 0.5) * sliceLen
+local w = math.max(headW * (1 - (i - 0.5) / HEAD_N), 1)
+local c = base + u * x
+s.BackgroundTransparency = tr
+s.Size = UDim2.fromOffset(sliceLen + 1, w)
+s.Position = UDim2.fromOffset(c.X, c.Y)
+s.Rotation = ang
+s.Visible = true
+end
+end
+local function drawAll(geom, lines, threatMove)
+local toL, sc = ensureOverlay(geom)
+clearArrow()
+local cell = geom.cell / sc
+local function C(idx) return toL(geom.center(idx)) end
+local m1 = lines[1].move
+local a, b = C(m1.f), C(m1.t)
+if state.showSquares then
+local s = cell - 4
+O.hlFrom.Size = UDim2.fromOffset(s, s)
+O.hlFrom.Position = UDim2.fromOffset(a.X, a.Y)
+O.hlFrom.Visible = true
+O.hlTo.Size = UDim2.fromOffset(s, s)
+O.hlTo.Position = UDim2.fromOffset(b.X, b.Y)
+O.hlTo.Visible = true
+end
+if state.showArrows then
+if threatMove then placeArrow(O.arrows.threat, C(threatMove.f), C(threatMove.t), cell, 0.7, 0.7) end
+if state.showAlts then
+if lines[3] then placeArrow(O.arrows.alt2, C(lines[3].move.f), C(lines[3].move.t), cell, 0.55, 0.6) end
+if lines[2] then placeArrow(O.arrows.alt1, C(lines[2].move.f), C(lines[2].move.t), cell, 0.62, 0.65) end
+end
+placeArrow(O.arrows.main, a, b, cell, 1.0, 0.88)
+end
+end
+local function lineFromScore(score, MATE)
+if math.abs(score) > MATE - 200 then
+local n = math.ceil((MATE - math.abs(score)) / 2)
+return nil, (score > 0) and n or -n
+end
+return score, nil
+end
+local function lineVal(l)
+if l.mate then return l.mate > 0 and 10000 or -10000 end
+return l.cp or 0
+end
+local function checkMove(ev)
+local prev = state.prev
+if not prev or #ev.moves < 1 then return end
+if not Engine.sameBoard(prev.board, ev.from.board) then return end
+if ev.from.side ~= prev.me then return end
+local m = ev.moves[1]
+local best = prev.lines[1]
+local playedVal
+for _, l in ipairs(prev.lines) do
+if l.move.k == m.k then playedVal = lineVal(l) break end
+end
+if not playedVal then
+if #ev.moves ~= 1 then return end
+local reply, sc, _, _, MATE = Engine.search(ev.to, 0.3, 6, nil, Track.histSet())
+if not reply then
+playedVal = Engine.inCheck(ev.to, ev.to.side) and 10000 or 0
+else
+local cp, mate = lineFromScore(sc, MATE)
+playedVal = -lineVal({ cp = cp, mate = mate })
+end
+end
+local loss = lineVal(best) - playedVal
+local label
+if m.k == best.move.k then label = "Best move"
+elseif loss <= 25 then label = "Good move"
+elseif loss <= 90 then label = "Inaccuracy"
+elseif loss <= 250 then label = "Mistake"
+else label = "Blunder" end
+local note
+if label == "Best move" or label == "Good move" then
+note = "Your last move: " .. label
+else
+note = string.format("Your last move: %s (-%.1f). Best was %s", label, loss / 100, best.san or "?")
+if state.alerts then UI.notify(label, note, 5) end
+end
+state.note = note
+state.prev = nil
+end
+local function analyze(force)
+local rpos, geom = Adapter.read(state)
+if not rpos then
+clearArrow()
+state.lastKey = nil
+UI.setStatus("No board", geom, true)
+return
+end
+if not force then
+if state.cand and Engine.sameBoard(state.cand, rpos.board) then
+state.candN += 1
+else
+state.cand = table.clone(rpos.board)
+state.candN = 1
+end
+if state.candN < 2 then
+if Track.pos and not Engine.sameBoard(Track.pos.board, rpos.board) then clearArrow() end
+return
+end
+end
+local pos, known = Track.update(rpos.board, state)
+if Track.moveEvent then
+state.pendingEv = Track.moveEvent
+Track.moveEvent = nil
+end
+if state.busy then return end
+if state.pendingEv then
+local ev = state.pendingEv
+state.pendingEv = nil
+if ev.certain and state.prev then
+state.busy = true
+task.spawn(function()
+local ok, err = pcall(checkMove, ev)
+if not ok then warn("[ICWL] move check failed: " .. tostring(err)) end
+state.busy = false
+state.lastKey = nil
+end)
+return
+end
+end
+local me = state.color
+local key = boardKey(pos) .. "|" .. pos.side .. "|" .. tostring(known) .. "|" .. me .. "|" .. state.think
+.. "|" .. tostring(state.cloud) .. "|" .. state.lines .. "|" .. tostring(state.threat)
+if not force and key == state.lastKey then return end
+state.lastKey = key
+clearArrow()
+if known and pos.side ~= me and not force then
+UI.setStatus("Opponent's move", state.note or "Waiting for them to move...", false)
+return
+end
+local work = pos
+if pos.side ~= me then
+work = Engine.clone(pos)
+work.side = me
+work.ep = nil
+Engine.setup(work)
+end
+if Engine.inCheck(work, -me) then
+UI.setStatus("Waiting...", "Not your turn (the other king is in check).", true)
+return
+end
+state.busy = true
+UI.setStatus("Thinking...", known and "" or "turn assumed", false)
+local hs = Track.histSet()
+task.spawn(function()
+local okRun, err = pcall(function()
+local legal = Engine.legalMoves(work)
+if #legal == 0 then
+UI.setStatus("Game over", Engine.inCheck(work, me) and "You are checkmated." or "Stalemate.", false)
+return
+end
+local lines, excluded = {}, {}
+if state.cloud then
+local pvs = cloudLines(toFEN(work), state.lines)
+if pvs then
+for _, e in ipairs(pvs) do
+local f, t, pr = parseUCI(e.uci)
+local mv
+if f then
+for _, lm in ipairs(legal) do
+if lm.f == f and lm.t == t and (pr == "" or (lm.promo and PCHAR[lm.promo] == pr)) then
+mv = lm
+break
+end
+end
+end
+if mv and not excluded[mv.k] and #lines < state.lines then
+lines[#lines + 1] = {
+move = mv, cp = e.cp and e.cp * me or nil, mate = e.mate and e.mate * me or nil,
+tag = "cloud d" .. tostring(e.depth),
+}
+excluded[mv.k] = true
+elseif #lines == 0 then
+break -- first cloud line not usable: ignore the whole reply
+end
+end
+end
+end
+if #lines == 0 then
+local ls, MATE = Engine.analyze(work, state.think, Config.MaxDepth, state.lines, hs)
+for _, l in ipairs(ls) do
+local cp, mate = lineFromScore(l.score, MATE)
+lines[#lines + 1] = {
+move = l.move, cp = cp, mate = mate, tag = "local d" .. l.depth .. " " .. (l.nodes // 1000) .. "k",
+}
+excluded[l.move.k] = true
+end
+elseif #lines < state.lines then
+for _ = #lines + 1, state.lines do
+local m, sc, d, n, MATE = Engine.search(work, state.think * 0.3, Config.MaxDepth, excluded, hs)
+if not m then break end
+local cp, mate = lineFromScore(sc, MATE)
+lines[#lines + 1] = { move = m, cp = cp, mate = mate, tag = "local d" .. d }
+excluded[m.k] = true
+end
+end
+if #lines == 0 then return end
+for _, l in ipairs(lines) do l.san = Engine.san(work, l.move) end
+local threatMove, threatSan
+if state.threat then
+local tp = Engine.clone(work)
+tp.side = -me
+tp.ep = nil
+Engine.setup(tp)
+local tm = Engine.threat(work, 0.35, hs)
+if tm then
+threatMove = tm
+threatSan = Engine.san(tp, tm)
+end
+end
+local rpos2, geom2 = Adapter.read(state)
+if not rpos2 or not Engine.sameBoard(rpos2.board, rpos.board) then
+state.lastKey = nil
+return
+end
+drawAll(geom2, lines, threatMove)
+state.lastDraw = { geom = geom2, lines = lines, threat = threatMove, board = table.clone(pos.board), me = me }
+state.prev = { board = table.clone(work.board), me = me, lines = lines }
+UI.showResult(lines, threatSan, known and "" or "   turn assumed", sqName, state.note)
+end)
+state.busy = false
+if not okRun then
+state.lastKey = nil
+UI.setStatus("Error", tostring(err), true)
+end
+end)
+end
+function App.analyze(force) analyze(force) end
+function App.redraw()
+local d = state.lastDraw
+if not d or not state.running then return end
+if not Track.pos or not Engine.sameBoard(Track.pos.board, d.board) then return end
+if not Track.assumed and Track.pos.side ~= d.me then return end
+local ok, err = pcall(drawAll, d.geom, d.lines, d.threat)
+if not ok then warn("[ICWL] redraw failed: " .. tostring(err)) end
+end
+function App.hideArrows()
+clearArrow()
+state.lastDraw = nil
+end
+function App.invalidate(force)
+state.lastKey = nil
+Adapter.nextCal = 0
+analyze(force)
+end
+function App.calibrate()
+state.colorConfirmed = true
+local ok, msg = Adapter.calibrate(state)
+state.lastKey = nil
+Track.pos = nil
+UI.setStatus(ok and "Calibrated" or "Calibration failed", msg, not ok)
+UI.notify(ok and "Calibrated" or "Calibration failed", msg, 4)
+if ok then task.delay(0.8, function() analyze(true) end) end
+end
+function App.unload()
+state.running = false
+if UI.destroy then UI.destroy() end
+for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+pcall(function() if O.root then O.root:Destroy() end end)
+pcall(function() overlayGui:Destroy() end)
+pcall(function() screen:Destroy() end)
+genv.ICWL_Unload = nil
+end
+genv.ICWL_Unload = App.unload
+genv.ICWL_Debug = { state = state, Track = Track, Engine = Engine, UI = UI, O = O, App = App, Adapter = Adapter, toFEN = toFEN, moveL = moveL, infoL = infoL, altL = altL }
+task.spawn(function()
+while state.running do
+if state.auto then
+local ok, err = pcall(analyze, false)
+if not ok then UI.setStatus("Error", tostring(err), true) end
+end
+task.wait(Config.ScanInterval)
+end
+end)
+print("[ICWL] running")
+status("ICWL 3/3: running. Arrows appear on the board. Options are in the Settings tab.", false)
+end
+local ok, err = xpcall(main, function(e) return debug.traceback(tostring(e), 2) end)
+if not ok then fatal(err) end
